@@ -11,6 +11,9 @@ import pandas as pd
 
 from lineage_gui_utils.save_nuc_loc import save_the_morphological_and_nuc_location_file
 from utils.data_io import nib_load, check_folder, nib_save
+from contact_measurement import (CONTACT_AREA_WEIGHT, build_contact_shell,
+                                 build_contact_cache_data, find_contact_pairs,
+                                 segmentation_checksum, write_contact_cache)
 
 
 def calculate_cell_surface_and_contact_points(config):
@@ -31,12 +34,7 @@ def calculate_cell_surface_and_contact_points(config):
 
     start_time = time.time()
     # -----!!!!!!!!get cell edge boundary!!!!--------------
-    cell_bone_mask = np.zeros(segmented_arr.shape)
-    # start_time=time.time()
-    for cell_idx in np.unique(segmented_arr)[1:]:
-        this_cell_arr = (segmented_arr == cell_idx)
-        this_cell_arr_dialation = ndimage.binary_dilation(this_cell_arr, iterations=1)
-        cell_bone_mask[np.logical_xor(this_cell_arr_dialation, this_cell_arr)] = 1
+    cell_bone_mask = build_contact_shell(segmented_arr)
     print('edge boundary timing', time.time() - start_time)
 
     # cell_mask = segmented_arr != 0
@@ -49,45 +47,31 @@ def calculate_cell_surface_and_contact_points(config):
     # nib_save(boundary_mask,r'./test_2.nii.gz')
     # print((boundary_mask==1).sum())
 
-    [x_bound, y_bound, z_bound] = np.nonzero(cell_bone_mask)
-    boundary_elements = []
-
     # find boundary/points between cells
     start_time = time.time()
-    x_max, y_max, z_max = segmented_arr.shape
-    for (x, y, z) in zip(x_bound, y_bound, z_bound):
-        x_range = range(max(0, x - 1), min(x_max - 1, x + 1) + 1)
-        y_range = range(max(0, y - 1), min(y_max - 1, y + 1) + 1)
-        z_range = range(max(0, z - 1), min(z_max - 1, z + 1) + 1)
-        neighbors = segmented_arr[np.ix_(x_range, y_range, z_range)]
-        neighbor_labels = list(np.unique(neighbors))[1:]  # with order
-        # print(neighbor_labels)
-        # if 0 in neighbor_labels:
-        #     neighbor_labels.remove(0)
-        if len(neighbor_labels) == 2:  # contact between two cells
-            boundary_elements.append(sorted(neighbor_labels))
+    cell_contact_pairs = find_contact_pairs(segmented_arr, cell_bone_mask)
     print('getting contact pairs', time.time() - start_time)
 
     # cell contact pairs
-    cell_contact_pairs = list(np.unique(np.array(boundary_elements), axis=0))
     # cell_contact_pair_renew = []
 
     volume_dict = {}
     surface_dict = {}
     contact_dict = {}
-    weight_surface = 1.2031  # !1.2031... is derived by other papers
+    weight_surface = CONTACT_AREA_WEIGHT
 
     start_time = time.time()
-    for (label1, label2) in cell_contact_pairs:
-        contact_mask_tmp = np.logical_and(ndimage.binary_dilation(segmented_arr == label1),
-                                          ndimage.binary_dilation(segmented_arr == label2))
-        contact_mask = np.logical_and(contact_mask_tmp, cell_bone_mask)
-        contact_sum = contact_mask.sum()
-        if contact_sum > 2:
-            # cell_contact_pair_renew.append((label1, label2))
-            str_key = str(label1) + '_' + str(label2)
-            # contact_area_dict[str_key] = 0
-            contact_dict[str_key] = contact_sum * weight_surface
+    mask_pairs, offsets, voxel_indices = build_contact_cache_data(
+        segmented_arr, shell=cell_bone_mask, candidates=cell_contact_pairs)
+    for pair_idx, (label1, label2) in enumerate(mask_pairs):
+        contact_sum = int(offsets[pair_idx + 1] - offsets[pair_idx])
+        str_key = str(label1) + '_' + str(label2)
+        contact_dict[str_key] = contact_sum * weight_surface
+    cache_path = os.path.join(stat_data_path, embryo_name,
+                              file_name.split('.')[0] + '_contact_masks.npz')
+    check_folder(os.path.dirname(cache_path))
+    write_contact_cache(cache_path, segmented_arr.shape, mask_pairs, offsets, voxel_indices,
+                        segmentation_checksum(embryo_name_tp_path))
     print('get pair contact surface', time.time() - start_time)
 
     cell_list = np.unique(segmented_arr)

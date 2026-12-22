@@ -77,7 +77,8 @@ def main():
         random.seed(integrated_args.seed)
         np.random.seed(integrated_args.seed)
         torch.manual_seed(integrated_args.seed)
-        torch.cuda.manual_seed(integrated_args.seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed(integrated_args.seed)
 
         # ==============================================================
         # start to predict the inconstant eggshell (prediction, binary segmentation)
@@ -88,7 +89,11 @@ def main():
         # =====================================================
         Network = getattr(networks, integrated_args.net)  # select the network
         this_model = Network(**integrated_args.net_params)
-        if torch.cuda.device_count() > 1 and len(gpu_ids) > 1:
+        if (
+            torch.cuda.is_available()
+            and torch.cuda.device_count() > 1
+            and len(gpu_ids) > 1
+        ):
             print("Using", torch.cuda.device_count(), "GPUs!")
             # Set the device to the first GPU
             this_gpu_device = torch.device("cuda:{}".format(gpu_ids[0]))
@@ -96,10 +101,17 @@ def main():
             this_network = this_model.to(this_gpu_device)
             # Use DataParallel to wrap the model and use multiple GPUs
             this_network = torch.nn.DataParallel(this_network)
+        elif torch.cuda.is_available():
+            this_gpu_device = torch.device("cuda:{}".format(gpu_ids[0]))
+            print("Using CUDA device", this_gpu_device)
+            this_network = this_model.to(this_gpu_device)
+        elif torch.backends.mps.is_available():
+            this_gpu_device = torch.device("mps")
+            print("Using Apple MPS")
+            this_network = this_model.to(this_gpu_device)
         else:
-            print("Using only one GPU")
-            this_gpu_device = torch.device(
-                "cuda:" + str(gpu_ids[0]) if torch.cuda.is_available() else "cpu")
+            this_gpu_device = torch.device("cpu")
+            print("Using CPU")
             this_network = this_model.to(this_gpu_device)
         # ===================================
         # load the trained model
@@ -107,9 +119,22 @@ def main():
         print("=" * 20 + "Loading parameters {}".format(integrated_args.trained_model) + "=" * 20)
         assert os.path.isfile(integrated_args.trained_model), "{} ".format(
             integrated_args.trained_model) + "doesn't exist"
-        check_point = torch.load(integrated_args.trained_model)
+        check_point = torch.load(
+            integrated_args.trained_model,
+            map_location="cpu",
+            weights_only=False,
+        )
         integrated_args.start_iter = check_point["iter"]
-        this_network.load_state_dict(check_point["state_dict"])
+        state_dict = check_point["state_dict"]
+        model_keys = set(this_network.state_dict())
+        if state_dict and not set(state_dict).issubset(model_keys):
+            unwrapped_state_dict = {
+                key.removeprefix("module."): value
+                for key, value in state_dict.items()
+            }
+            if set(unwrapped_state_dict).issubset(model_keys):
+                state_dict = unwrapped_state_dict
+        this_network.load_state_dict(state_dict)
         msg = ("Loaded trained model {}".format(integrated_args.trained_model, check_point["iter"]))
         # model_parameters_num = count_network_parameters(this_network)
         # print(this_network.parameters())
@@ -135,7 +160,7 @@ def main():
             shuffle=False,
             # collate_fn=test_set.collate, # control how data is stacked
             num_workers=1,
-            pin_memory=True
+            pin_memory=this_gpu_device.type == "cuda"
         )
         # print('data testing generation ', running_dataset.get_embryo_names(), len(running_dataset))
 

@@ -4,6 +4,10 @@
 
 Deep-transformer-based 3D cell membrane tracking with subcellular-resolved molecular quantification.
 
+## CWap-compatible fork
+
+This fork includes inference and analysis compatibility changes used by CWap. See [macOS setup](./README-macos.md) for Apple Silicon and CPU inference setup. Model checkpoints and research datasets are supplied separately.
+
 This repository implements the core CTransformer pipeline, including:
 - TUNETr: 3D/4D membrane segmentation with topology-constrained training
 - MolQuantifier: cell morphology and contact-interface quantification

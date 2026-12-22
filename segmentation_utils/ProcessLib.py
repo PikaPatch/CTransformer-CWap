@@ -17,6 +17,7 @@ from scipy.spatial import Delaunay
 from scipy.stats import mode
 
 from data_utils.augmentations import contour_distance
+from data_utils.datasets import split_embryo_timepoint
 # import user defined library
 from utils.data_io import nib_load, nib_save
 from segmentation_utils.traditional_processing import embryo_egg_edge_generation
@@ -33,17 +34,32 @@ def instance_segmentation_watershed(para):
     egg_shell = para[2]
     integrated_args = para[3]
     # print(para)
-    embryo_name, tp = os.path.basename(segMemb_file_path).split("_")[:2]
+    embryo_name, tp = split_embryo_timepoint(os.path.basename(segMemb_file_path))
     embryo_name_tp = "_".join([embryo_name, tp])
 
     if integrated_args.get('is_nuc_labelled', False):
-        if integrated_args.get('run_data_path',None) is not None and \
-                os.path.exists(os.path.join(integrated_args.get('run_data_path',None), embryo_name, 'AnnotatedNuc')):
-                segNuc_file = os.path.join(integrated_args.run_data_path, embryo_name, 'AnnotatedNuc',
-                                           embryo_name_tp + "_annotatedNuc.nii.gz")
-        else:
-            # the segNuc file have only one pixel for each nuc, Dr. Cao will dialation to bigger (radius 8)
-            segNuc_file = os.path.join(integrated_args.valid_data_dir, "SegNuc", embryo_name_tp + "_segNuc.nii.gz")
+        run_data_path = integrated_args.get('run_data_path')
+        candidate_nuclei_files = []
+        if run_data_path:
+            candidate_nuclei_files.extend([
+                os.path.join(run_data_path, embryo_name, 'SegNuc', embryo_name_tp + "_segNuc.nii.gz"),
+                os.path.join(run_data_path, embryo_name, 'AnnotatedNuc', embryo_name_tp + "_annotatedNuc.nii.gz"),
+            ])
+        valid_data_dir = integrated_args.get('valid_data_dir')
+        if valid_data_dir:
+            candidate_nuclei_files.append(
+                os.path.join(valid_data_dir, "SegNuc", embryo_name_tp + "_segNuc.nii.gz")
+            )
+        segNuc_file = next(
+            (candidate for candidate in candidate_nuclei_files if os.path.isfile(candidate)),
+            None,
+        )
+        if segNuc_file is None:
+            raise FileNotFoundError(
+                "Could not find labeled nuclei for {}. Checked: {}".format(
+                    embryo_name_tp, candidate_nuclei_files
+                )
+            )
         # print('binary membrane ->> instance segmentation is_nuc_labelled TRUE and mem_edt is not none')
 
         # print('reading seg membrane ', file_path, 'seg nucleus file', segNuc_file)
@@ -389,7 +405,7 @@ def instance_segmentation_watershed(para):
             one_mask_closed = ndimage.binary_closing(one_mask)
             merged_seg[one_mask_closed != 0] = one_label
         # Set background as 0
-        background_label = mode(merged_seg, axis=None)[0][0]
+        background_label = mode(merged_seg, axis=None, keepdims=True).mode[0]
         merged_seg[merged_seg == background_label] = 0
         merged_seg = set_boundary_zero(merged_seg)
         # ===========================================================

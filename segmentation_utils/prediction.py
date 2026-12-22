@@ -20,6 +20,7 @@ from gtda.homology import CubicalPersistence
 from .ProcessLib import delete_isolate_labels
 from utils.data_io import nib_save, nib_load
 from train_utils.criterions import VNet_soft_dice_score_loss
+from data_utils.datasets import split_embryo_timepoint
 
 
 def testing_multiple_tiler_seg_memb(test_dataloader, model, output_size, savepath, embryo_names, tiler_shape,
@@ -170,7 +171,7 @@ def running_seg_memb(running_dataloader, model, gpu_device, savepath, embryo_nam
 
             # distance map prediction
             # ==========================================================================
-            embryo_name, tp = embryo_names[i].split('_')[:2]
+            embryo_name, tp = split_embryo_timepoint(embryo_names[i])
             save_path = os.path.join(savepath, embryo_name,'SegMemb',embryo_name + '_' + tp + "_segMemb.nii.gz")
             # print('saving ', save_path)
             # print(np.unique(pred_memb_resized))

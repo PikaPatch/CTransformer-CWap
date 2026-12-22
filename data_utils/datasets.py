@@ -15,6 +15,22 @@ from .transforms import Compose, RandCrop, RandomFlip, NumpyType, RandomRotation
 from .augmentations import contour_distance, contour_distance_for_nuc_and_mem
 
 
+def split_embryo_timepoint(stack_name):
+    """Split an embryo/timepoint image name at its final underscore."""
+    for extension in (".nii.gz", ".nii"):
+        if stack_name.endswith(extension):
+            stack_name = stack_name[:-len(extension)]
+            break
+    for suffix in ("_rawMemb", "_segMemb", "_rawNuc", "_segNuc", "_annotatedNuc"):
+        if stack_name.endswith(suffix):
+            stack_name = stack_name[:-len(suffix)]
+            break
+    embryo_name, separator, timepoint = stack_name.rpartition("_")
+    if not separator or not embryo_name or not timepoint.isdigit():
+        raise ValueError("Expected an embryo/timepoint name, found {!r}".format(stack_name))
+    return embryo_name, timepoint
+
+
 # =======================================
 #  Import membrane datasets for testing
 # =======================================
@@ -49,13 +65,12 @@ class NiigzRunDataset(Dataset):
 
     def __getitem__(self, item):
         stack_name = self.embryo_tp_names[item]
-        embryo_name,tp_this=stack_name.split('_')[:2]
+        embryo_name, tp_this = split_embryo_timepoint(stack_name)
         nuc_stack_path = os.path.join(self.data_root, embryo_name, 'RawNuc', '{}_{}_rawNuc.nii.gz'.format(embryo_name,tp_this))
-        print(stack_name,self.paths_memb[item],nuc_stack_path)
         raw_memb_nii_arr = nib.load(self.paths_memb[item]).get_fdata()
-        raw_nuc_nii_arr = nib.load(nuc_stack_path).get_fdata()
 
         if self.is_input_nuc_channel:
+            raw_nuc_nii_arr = nib.load(nuc_stack_path).get_fdata()
             # todo: use different edt_threshold for raw mem, seg mem, and seg nuc?
             raw_memb, raw_nuc = self.transforms(
                 [raw_memb_nii_arr, raw_nuc_nii_arr], stack_name)
@@ -66,7 +81,7 @@ class NiigzRunDataset(Dataset):
             # seg_edt_memb_nuc = self.volume2tensor(seg_edt_memb, add_channel=True, dim_order=[2, 0, 1])
             return x_raw_image, raw_memb_nii_arr.shape
         elif not self.is_input_nuc_channel:
-            raw_memb = self.transforms([raw_memb_nii_arr], stack_name)
+            raw_memb = self.transforms([raw_memb_nii_arr], stack_name)[0]
             raw_memb = self.volume2tensor(raw_memb, add_channel=True, dim_order=[2, 0, 1])
             return raw_memb, raw_memb_nii_arr.shape
 
@@ -147,7 +162,7 @@ class Niigz4DRunDataset(Dataset):
         # raw_memb_nii_arr = nib.load(self.paths_memb[item]).get_fdata()
         # raw_nuc_nii_arr = nib.load(nuc_stack_path).get_fdata()
 
-        embryo_name_this, tp_this = stack_name.split('_')[:2]
+        embryo_name_this, tp_this = split_embryo_timepoint(stack_name)
         tp_this = int(tp_this)
         # seg memb must exist, otherwise what to train????
         interval_4d = 1
